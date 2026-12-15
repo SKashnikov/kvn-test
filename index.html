@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>КВН — подсчёт оценок</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <header class="app__header">
+      <h1 class="app__title">КВН · Подсчёт оценок</h1>
+      <p class="app__subtitle">
+        4 команды · 5 членов жюри · оценка по 5-балльной шкале
+      </p>
+    </header>
+
+    <section class="card">
+      <div class="card__head">
+        <h2 class="card__title">Оценки жюри</h2>
+        <button id="resetBtn" class="btn btn--ghost" type="button">Сбросить</button>
+      </div>
+
+      <div class="table-wrap">
+        <table class="grid" id="scoreGrid">
+          <thead>
+            <tr>
+              <th class="grid__team-col">Команда</th>
+              <!-- столбцы жюри добавляются скриптом -->
+              <th class="grid__avg-col">Средний балл</th>
+            </tr>
+          </thead>
+          <tbody id="scoreBody">
+            <!-- строки команд добавляются скриптом -->
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card__head">
+        <h2 class="card__title">Турнирная таблица</h2>
+      </div>
+
+      <div class="table-wrap">
+        <table class="standings" id="standingsTable">
+          <thead>
+            <tr>
+              <th class="standings__rank-col">Место</th>
+              <th>Команда</th>
+              <th class="standings__num-col">Средний балл</th>
+            </tr>
+          </thead>
+          <tbody id="standingsBody">
+            <!-- строки заполняются скриптом -->
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer class="app__footer">
+      <span id="statusLine">Заполните оценки жюри — таблица обновится автоматически.</span>
+    </footer>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
