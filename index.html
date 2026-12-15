@@ -11,7 +11,7 @@
     <header class="app__header">
       <h1 class="app__title">КВН · Подсчёт оценок</h1>
       <p class="app__subtitle">
-        4 команды · 5 членов жюри · оценка по 5-балльной шкале
+        4 команды · 5 членов жюри · 3 конкурса · оценка по 5-балльной шкале
       </p>
     </header>
 
@@ -19,6 +19,10 @@
       <div class="card__head">
         <h2 class="card__title">Оценки жюри</h2>
         <button id="resetBtn" class="btn btn--ghost" type="button">Сбросить</button>
+      </div>
+
+      <div class="tabs" id="contestTabs" role="tablist" aria-label="Конкурсы">
+        <!-- вкладки конкурсов добавляются скриптом -->
       </div>
 
       <div class="table-wrap">
@@ -39,16 +43,17 @@
 
     <section class="card">
       <div class="card__head">
-        <h2 class="card__title">Турнирная таблица</h2>
+        <h2 class="card__title">Общая турнирная таблица</h2>
+        <span class="card__hint">Максимум за конкурс — 5 баллов</span>
       </div>
 
       <div class="table-wrap">
         <table class="standings" id="standingsTable">
           <thead>
-            <tr>
+            <tr id="standingsHead">
               <th class="standings__rank-col">Место</th>
               <th>Команда</th>
-              <th class="standings__num-col">Средний балл</th>
+              <!-- столбцы конкурсов и «Итог» добавляются скриптом -->
             </tr>
           </thead>
           <tbody id="standingsBody">
