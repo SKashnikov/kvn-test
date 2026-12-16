@@ -13,6 +13,40 @@
       <p class="app__subtitle">
         4 команды · 5 членов жюри · 3 конкурса · оценка по 5-балльной шкале
       </p>
+
+      <div class="auth-bar" id="authBar">
+        <div class="auth-bar__status">
+          <span class="conn" id="connIndicator" aria-hidden="true"></span>
+          <span id="connText">Подключение…</span>
+        </div>
+
+        <form class="auth-form" id="loginForm" autocomplete="on">
+          <input
+            type="email"
+            id="emailInput"
+            class="auth-input"
+            placeholder="Email"
+            autocomplete="username"
+            required
+          >
+          <input
+            type="password"
+            id="passwordInput"
+            class="auth-input"
+            placeholder="Пароль"
+            autocomplete="current-password"
+            required
+          >
+          <button type="submit" class="btn btn--primary">Войти</button>
+        </form>
+
+        <div class="auth-user" id="authUser" hidden>
+          <span class="auth-user__email" id="userEmail"></span>
+          <button type="button" class="btn btn--ghost" id="logoutBtn">Выйти</button>
+        </div>
+      </div>
+
+      <div class="notice" id="notice" role="status" hidden></div>
     </header>
 
     <section class="card">
@@ -68,6 +102,7 @@
     </footer>
   </div>
 
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="script.js"></script>
 </body>
 </html>

@@ -2,15 +2,31 @@
  * КВН — подсчёт оценок.
  * 4 команды, 5 членов жюри, 3 конкурса (Приветствие, Разминка, Музыкальный),
  * оценка по 5-балльной шкале. Средние баллы и общая турнирная таблица
- * считаются автоматически, данные сохраняются в localStorage.
+ * считаются автоматически.
+ *
+ * Backend: Supabase.
+ *  - состояние (названия команд и оценки) хранится в таблице public.game_state,
+ *    запись id = 1, поле state (jsonb);
+ *  - вход по email/паролю через Supabase Auth (регистрация только на стороне Supabase);
+ *  - Realtime-подписка синхронизирует изменения между устройствами;
+ *  - RLS настраивается на стороне Supabase — клиент его не отключает.
+ *
+ * Секретных ключей здесь нет: используется публичный (publishable) ключ,
+ * предназначенный для работы в браузере. Доступ регулируется RLS.
  */
 (function () {
   "use strict";
 
+  /* ------------------------------ Конфигурация ------------------------------ */
+
+  var SUPABASE_URL = "https://vebxrvxsznvrrjyeribb.supabase.co";
+  var SUPABASE_PUBLISHABLE_KEY = "sb_publishable_udZhRWZyJtY_SJwGrp6SpA_8CMBGI-r";
+  var ROW_ID = 1;              // запись в public.game_state
+  var SAVE_DEBOUNCE_MS = 600;  // задержка перед сохранением (антидребезг)
+
   var TEAM_COUNT = 4;
   var JURY_COUNT = 5;
   var MAX_SCORE = 5;
-  var STORAGE_KEY = "kvn-scores-v1";
 
   var CONTESTS = [
     { id: "greeting", title: "Приветствие" },
@@ -25,6 +41,12 @@
     "Новые голоса"
   ];
 
+  // Уникальный идентификатор этой вкладки/клиента — нужен для отсечения
+  // собственных Realtime-событий (эхо) и обнаружения конфликтов.
+  var clientId = createClientId();
+
+  /* ------------------------------ DOM-элементы ------------------------------ */
+
   var contestTabs = document.getElementById("contestTabs");
   var scoreGrid = document.getElementById("scoreGrid");
   var scoreBody = document.getElementById("scoreBody");
@@ -33,9 +55,55 @@
   var resetBtn = document.getElementById("resetBtn");
   var statusLine = document.getElementById("statusLine");
 
-  var state = createInitialState();
+  var loginForm = document.getElementById("loginForm");
+  var emailInput = document.getElementById("emailInput");
+  var passwordInput = document.getElementById("passwordInput");
+  var authUser = document.getElementById("authUser");
+  var userEmail = document.getElementById("userEmail");
+  var logoutBtn = document.getElementById("logoutBtn");
+  var connIndicator = document.getElementById("connIndicator");
+  var connText = document.getElementById("connText");
+  var noticeEl = document.getElementById("notice");
 
-  /* ----------------------------- Состояние ------------------------------ */
+  /* ------------------------------- Supabase -------------------------------- */
+
+  var db = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+
+  /* ------------------------------ Состояние -------------------------------- */
+
+  // session — текущая сессия Supabase Auth (null для гостя).
+  // canEdit — можно ли изменять данные (только для авторизованных).
+  var session = null;
+  var canEdit = false;
+
+  // state.meta хранится внутри jsonb вместе с teams:
+  //   { updatedAt: <ms>, clientId: <строка> }
+  // baseUpdatedAt — время последней версии, которую мы получили из БД
+  // (или успешно записали сами). Используется для защиты от перезаписи.
+  var state = createInitialState();
+  var baseUpdatedAt = 0;
+
+  // Снимок последнего сохранённого/полученного состояния, чтобы не писать зря.
+  var lastSyncedJson = null;
+
+  // Антидребезг записи и защита от параллельных сохранений.
+  var saveTimer = null;
+  var isSaving = false;
+  var pendingSave = false;
+
+  /* ------------------------------ Утилиты ---------------------------------- */
+
+  function createClientId() {
+    return "c-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+  }
+
+  /** Метка времени, гарантированно больше предыдущей. */
+  function nextTimestamp(previous) {
+    var now = Date.now();
+    return now > previous ? now : previous + 1;
+  }
+
+  /* --------------------------- Структура состояния -------------------------- */
 
   /** Начальное состояние: команды, пустые оценки по каждому конкурсу. */
   function createInitialState() {
@@ -50,10 +118,18 @@
         contests: contests
       });
     }
-    return { teams: teams, activeContest: CONTESTS[0].id };
+    return {
+      teams: teams,
+      activeContest: CONTESTS[0].id,
+      meta: { updatedAt: 0, clientId: null }
+    };
   }
 
-  /** Привести загруженные данные к актуальной структуре. */
+  /**
+   * Привести произвольные данные к актуальной структуре.
+   * Возвращает null, если данные не похожи на состояние приложения
+   * (например, первоначальное тестовое содержимое записи).
+   */
   function normalizeState(raw) {
     if (!raw || !Array.isArray(raw.teams)) {
       return null;
@@ -82,34 +158,27 @@
         contests: contests
       });
     }
-    return { teams: teams, activeContest: CONTESTS[0].id };
-  }
 
-  /* ---------------------------- localStorage ---------------------------- */
-
-  /** Сохранить состояние в localStorage. */
-  function save() {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ teams: state.teams }));
-    } catch (error) {
-      /* localStorage может быть недоступен (приватный режим и т.п.) */
-    }
-  }
-
-  /** Загрузить состояние из localStorage (или null). */
-  function load() {
-    try {
-      var raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) {
-        return null;
+    var meta = (raw.meta && typeof raw.meta === "object") ? raw.meta : {};
+    return {
+      teams: teams,
+      activeContest: CONTESTS[0].id,
+      meta: {
+        updatedAt: Number(meta.updatedAt) || 0,
+        clientId: typeof meta.clientId === "string" ? meta.clientId : null
       }
-      return normalizeState(JSON.parse(raw));
-    } catch (error) {
-      return null;
-    }
+    };
   }
 
-  /* ------------------------------ Расчёты ------------------------------- */
+  /** Собрать payload для записи в поле state (teams + служебные метаданные). */
+  function buildPayload() {
+    return {
+      teams: state.teams,
+      meta: { updatedAt: state.meta.updatedAt, clientId: state.meta.clientId }
+    };
+  }
+
+  /* ------------------------------ Расчёты ---------------------------------- */
 
   /** Среднее по массиву оценок или null, если ничего не выставлено. */
   function averageOfScores(scores) {
@@ -151,7 +220,7 @@
     return value.toFixed(2);
   }
 
-  /* ------------------------------ Отрисовка ----------------------------- */
+  /* ------------------------------ Отрисовка -------------------------------- */
 
   /** Построить вкладки конкурсов. */
   function renderTabs() {
@@ -197,12 +266,16 @@
     }
 
     select.value = value === null || value === undefined ? "" : String(value);
+    select.disabled = !canEdit;
 
     select.addEventListener("change", function () {
+      if (!canEdit) {
+        return;
+      }
       var parsed = select.value === "" ? null : Number(select.value);
       state.teams[teamIndex].contests[contestId][juryIndex] = parsed;
       updateSelectEmptyState(select, parsed);
-      save();
+      markDirty();
       renderScoreTable();
       renderStandings();
     });
@@ -261,17 +334,24 @@
       input.type = "text";
       input.className = "team-name__text";
       input.value = team.name;
+      input.readOnly = !canEdit;
       input.setAttribute("aria-label", "Название команды " + (teamIndex + 1));
       input.addEventListener("input", function () {
+        if (!canEdit) {
+          return;
+        }
         state.teams[teamIndex].name = input.value;
-        save();
+        markDirty();
         renderStandings();
       });
       input.addEventListener("blur", function () {
+        if (!canEdit) {
+          return;
+        }
         if (input.value.trim() === "") {
           input.value = "Команда " + (teamIndex + 1);
           state.teams[teamIndex].name = input.value;
-          save();
+          markDirty();
           renderStandings();
         }
       });
@@ -434,7 +514,9 @@
   /** Обновить строку состояния под таблицами. */
   function updateStatus(rows, hasAny) {
     if (!hasAny) {
-      statusLine.textContent = "Заполните оценки жюри — таблица обновится автоматически.";
+      statusLine.textContent = canEdit
+        ? "Заполните оценки жюри — таблица обновится автоматически."
+        : "Режим просмотра. Войдите, чтобы изменять оценки.";
       return;
     }
     var leader = rows[0];
@@ -442,40 +524,404 @@
       "Лидер: " + leader.name + " — итог " + formatValue(leader.total) + " балла.";
   }
 
-  /** Сброс всех оценок и названий команд (с очисткой localStorage). */
-  function resetAll() {
-    state = createInitialState();
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch (error) {
-      /* ignore */
-    }
+  /** Полная перерисовка интерфейса. */
+  function renderAll() {
     renderTabs();
     renderScoreTable();
     renderStandings();
+    resetBtn.disabled = !canEdit;
+  }
+
+  /* ------------------------- Уведомления и статусы -------------------------- */
+
+  var noticeTimer = null;
+
+  /**
+   * Показать уведомление.
+   * @param {string} message текст
+   * @param {string} type "info" | "ok" | "error"
+   * @param {boolean} autoHide скрыть через несколько секунд
+   */
+  function setNotice(message, type, autoHide) {
+    if (!noticeEl) {
+      return;
+    }
+    if (noticeTimer) {
+      clearTimeout(noticeTimer);
+      noticeTimer = null;
+    }
+    if (!message) {
+      noticeEl.hidden = true;
+      noticeEl.textContent = "";
+      return;
+    }
+    noticeEl.hidden = false;
+    noticeEl.textContent = message;
+    noticeEl.className = "notice notice--" + (type || "info");
+    if (autoHide) {
+      noticeTimer = setTimeout(function () {
+        noticeEl.hidden = true;
+        noticeEl.textContent = "";
+      }, 3000);
+    }
+  }
+
+  /** Обновить индикатор подключения Realtime. */
+  function setConnection(status, detail) {
+    if (!connIndicator || !connText) {
+      return;
+    }
+    connIndicator.className = "conn";
+    if (status === "online") {
+      connIndicator.classList.add("conn--online");
+      connText.textContent = "Подключено к серверу";
+    } else if (status === "connecting") {
+      connIndicator.classList.add("conn--connecting");
+      connText.textContent = "Подключение…";
+    } else {
+      connIndicator.classList.add("conn--error");
+      connText.textContent = detail ? "Нет связи: " + detail : "Нет связи";
+    }
+  }
+
+  /* ------------------------------ Изменения -------------------------------- */
+
+  /**
+   * Отметить состояние как изменённое и запланировать сохранение.
+   * Вызывается только при наличии прав на редактирование.
+   */
+  function markDirty() {
+    if (!canEdit) {
+      return;
+    }
+    state.meta.updatedAt = nextTimestamp(state.meta.updatedAt);
+    state.meta.clientId = clientId;
+    scheduleSave();
+  }
+
+  /** Запланировать запись с антидребезгом. */
+  function scheduleSave() {
+    if (!canEdit) {
+      return;
+    }
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+    }
+    saveTimer = setTimeout(function () {
+      saveTimer = null;
+      doSave();
+    }, SAVE_DEBOUNCE_MS);
+  }
+
+  /**
+   * Сохранить состояние в Supabase (public.game_state, id = 1).
+   * Перед записью проверяем, не изменил ли запись кто-то другой
+   * (защита от перезаписи при одновременном редактировании).
+   */
+  function doSave() {
+    if (!canEdit) {
+      return;
+    }
+    if (isSaving) {
+      pendingSave = true;
+      return;
+    }
+
+    var payload = buildPayload();
+    var json = JSON.stringify(payload);
+    if (json === lastSyncedJson) {
+      return; // ничего не изменилось
+    }
+
+    isSaving = true;
+
+    db
+      .from("game_state")
+      .select("state")
+      .eq("id", ROW_ID)
+      .single()
+      .then(function (readResult) {
+        var current = readResult && readResult.data ? readResult.data.state : null;
+        var remoteMeta = current && current.meta ? current.meta : null;
+
+        var remoteIsNewerFromOther =
+          remoteMeta &&
+          typeof remoteMeta.clientId === "string" &&
+          remoteMeta.clientId !== clientId &&
+          (Number(remoteMeta.updatedAt) || 0) > baseUpdatedAt;
+
+        if (remoteIsNewerFromOther) {
+          // Кто-то другой изменил данные после нашей последней синхронизации —
+          // не перезаписываем, показываем актуальную версию.
+          var normalized = normalizeState(current);
+          if (normalized) {
+            state = normalized;
+            baseUpdatedAt = normalized.meta.updatedAt;
+            lastSyncedJson = JSON.stringify(buildPayload());
+            renderAll();
+          }
+          isSaving = false;
+          setNotice(
+            "Данные были изменены другим пользователем. Ваши правки не сохранены — загружена актуальная версия.",
+            "error"
+          );
+          return null;
+        }
+
+        return db
+          .from("game_state")
+          .update({ state: payload })
+          .eq("id", ROW_ID)
+          .then(function (writeResult) {
+            isSaving = false;
+            if (writeResult && writeResult.error) {
+              setNotice("Ошибка сохранения: " + writeResult.error.message, "error");
+              return;
+            }
+            lastSyncedJson = json;
+            if (state.meta.updatedAt > baseUpdatedAt) {
+              baseUpdatedAt = state.meta.updatedAt;
+            }
+            setNotice("Сохранено", "ok", true);
+            if (pendingSave) {
+              pendingSave = false;
+              scheduleSave();
+            }
+          });
+      })
+      .catch(function (error) {
+        isSaving = false;
+        setNotice("Ошибка сохранения: " + (error && error.message ? error.message : error), "error");
+      });
+  }
+
+  /* ------------------------------- Realtime -------------------------------- */
+
+  /**
+   * Применить состояние, полученное по Realtime.
+   * Игнорируем собственное эхо и устаревшие версии — это предотвращает
+   * циклические обновления.
+   */
+  function handleRemote(rawState) {
+    var normalized = normalizeState(rawState);
+    if (!normalized) {
+      return;
+    }
+    var meta = normalized.meta;
+
+    // Собственное эхо от нашей записи — только синхронизируем метку.
+    if (meta.clientId === clientId) {
+      if (meta.updatedAt > baseUpdatedAt) {
+        baseUpdatedAt = meta.updatedAt;
+      }
+      return;
+    }
+
+    // Устаревшая версия — игнорируем.
+    if (meta.updatedAt <= state.meta.updatedAt) {
+      return;
+    }
+
+    state = normalized;
+    baseUpdatedAt = meta.updatedAt;
+    lastSyncedJson = JSON.stringify(buildPayload());
+    renderAll();
+    setNotice("Данные обновлены другим пользователем.", "info", true);
+  }
+
+  /** Подписаться на изменения записи game_state (id = 1). */
+  function subscribeRealtime() {
+    setConnection("connecting");
+    db
+      .channel("game_state_changes")
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "game_state",
+          filter: "id=eq." + ROW_ID
+        },
+        function (payload) {
+          if (payload && payload.new && payload.new.state) {
+            handleRemote(payload.new.state);
+          }
+        }
+      )
+      .subscribe(function (status, error) {
+        if (status === "SUBSCRIBED") {
+          setConnection("online");
+        } else if (status === "CHANNEL_ERROR") {
+          setConnection("error", error && error.message ? error.message : "channel error");
+        } else if (status === "TIMED_OUT") {
+          setConnection("error", "таймаут");
+        } else if (status === "CLOSED") {
+          setConnection("error", "соединение закрыто");
+        }
+      });
+  }
+
+  /* -------------------------- Загрузка из Supabase ------------------------- */
+
+  /** Загрузить состояние из БД. Первоначальное тестовое содержимое игнорируется. */
+  function loadInitial() {
+    return db
+      .from("game_state")
+      .select("state")
+      .eq("id", ROW_ID)
+      .single()
+      .then(function (result) {
+        if (result && result.error) {
+          setNotice("Не удалось загрузить данные: " + result.error.message, "error");
+          return;
+        }
+        var raw = result && result.data ? result.data.state : null;
+        var normalized = normalizeState(raw);
+        if (normalized) {
+          // Применяем только если загруженная версия не старше уже известной
+          // (защита от гонки с Realtime-обновлением, пришедшим раньше ответа).
+          if (normalized.meta.updatedAt >= state.meta.updatedAt) {
+            state = normalized;
+            baseUpdatedAt = normalized.meta.updatedAt;
+            lastSyncedJson = JSON.stringify(buildPayload());
+          }
+        } else {
+          // Тестовое/некорректное содержимое: показываем значения по умолчанию,
+          // но НЕ записываем их — запись обновится только при правке пользователем.
+          state = createInitialState();
+          baseUpdatedAt = 0;
+          lastSyncedJson = null;
+          setNotice("Данные ещё не заполнены. Войдите, чтобы внести оценки.", "info");
+        }
+
+        // Перерисовать интерфейс загруженными данными независимо от авторизации:
+        // иначе гость видит пустые значения до первого Realtime-события.
+        renderAll();
+      })
+      .catch(function (error) {
+        setNotice("Не удалось загрузить данные: " + (error && error.message ? error.message : error), "error");
+      });
+  }
+
+  /* ------------------------------- Авторизация ----------------------------- */
+
+  /** Применить сессию: переключить интерфейс между правкой и просмотром. */
+  function applySession(newSession) {
+    session = newSession || null;
+    canEdit = !!session;
+
+    if (canEdit) {
+      loginForm.hidden = true;
+      authUser.hidden = false;
+      userEmail.textContent = session.user && session.user.email ? session.user.email : "пользователь";
+    } else {
+      loginForm.hidden = false;
+      authUser.hidden = true;
+      userEmail.textContent = "";
+    }
+
+    // Перерисовать таблицы, чтобы обновить доступность полей ввода.
+    renderAll();
+  }
+
+  function initAuth() {
+    db.auth.getSession().then(function (result) {
+      var active = result && result.data ? result.data.session : null;
+      applySession(active);
+    });
+
+    db.auth.onAuthStateChange(function (_event, newSession) {
+      applySession(newSession);
+    });
+  }
+
+  loginForm.addEventListener("submit", function (event) {
+    event.preventDefault();
+    if (!emailInput.value.trim() || !passwordInput.value) {
+      setNotice("Введите email и пароль.", "error");
+      return;
+    }
+    setNotice("Вход…", "info", true);
+    db.auth
+      .signInWithPassword({
+        email: emailInput.value.trim(),
+        password: passwordInput.value
+      })
+      .then(function (result) {
+        if (result && result.error) {
+          setNotice("Ошибка входа: " + result.error.message, "error");
+          return;
+        }
+        passwordInput.value = "";
+        setNotice("Вы вошли как " + (result.data.user ? result.data.user.email : ""), "ok", true);
+      })
+      .catch(function (error) {
+        setNotice("Ошибка входа: " + (error && error.message ? error.message : error), "error");
+      });
+  });
+
+  logoutBtn.addEventListener("click", function () {
+    // Перед выходом сохраняем несохранённые правки.
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    var flush = (jsonHasPending()) ? doSave() : Promise.resolve();
+    Promise.resolve(flush)
+      .catch(function () { /* ошибка уже показана в doSave */ })
+      .then(function () {
+        return db.auth.signOut();
+      })
+      .then(function () {
+        setNotice("Вы вышли из аккаунта. Режим просмотра.", "info", true);
+      });
+  });
+
+  /** Есть ли несохранённые изменения относительно последней синхронизации. */
+  function jsonHasPending() {
+    return canEdit && JSON.stringify(buildPayload()) !== lastSyncedJson;
+  }
+
+  /* ------------------------------ Сброс данных ----------------------------- */
+
+  /** Сброс всех оценок и названий команд (с сохранением в БД). */
+  function resetAll() {
+    if (!canEdit) {
+      return;
+    }
+    state = createInitialState();
+    state.meta.updatedAt = nextTimestamp(state.meta.updatedAt);
+    state.meta.clientId = clientId;
+    scheduleSave();
+    renderAll();
   }
 
   resetBtn.addEventListener("click", resetAll);
 
-  // Сохранение при закрытии и обновлении страницы.
-  window.addEventListener("beforeunload", save);
-  window.addEventListener("pagehide", save);
+  // Сохранение несохранённых правок при уходе со страницы (best effort).
+  window.addEventListener("beforeunload", function () {
+    if (jsonHasPending()) {
+      doSave();
+    }
+  });
+  window.addEventListener("pagehide", function () {
+    if (jsonHasPending()) {
+      doSave();
+    }
+  });
   document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState === "hidden") {
-      save();
+    if (document.visibilityState === "hidden" && jsonHasPending()) {
+      doSave();
     }
   });
 
-  /* ------------------------------- Запуск ------------------------------- */
-
-  var loaded = load();
-  if (loaded) {
-    state = loaded;
-  }
+  /* ------------------------------- Запуск ---------------------------------- */
 
   renderHeader();
   renderStandingsHeader();
-  renderTabs();
-  renderScoreTable();
-  renderStandings();
+  renderAll();
+
+  initAuth();
+  loadInitial();
+  subscribeRealtime();
 })();

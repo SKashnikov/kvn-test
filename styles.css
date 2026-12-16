@@ -380,3 +380,146 @@ tbody tr {
     font-size: 14px;
   }
 }
+
+/* ---------------------- Авторизация и статусы ---------------------- */
+
+.auth-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 20px;
+  padding: 12px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+}
+
+.auth-bar__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.conn {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--silver);
+  box-shadow: 0 0 0 3px rgba(184, 192, 204, 0.2);
+  transition: background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.conn--online {
+  background: #3fb950;
+  box-shadow: 0 0 0 3px rgba(63, 185, 80, 0.18);
+}
+
+.conn--connecting {
+  background: var(--gold);
+  box-shadow: 0 0 0 3px rgba(244, 183, 64, 0.2);
+}
+
+.conn--error {
+  background: #e5534b;
+  box-shadow: 0 0 0 3px rgba(229, 83, 75, 0.2);
+}
+
+.auth-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.auth-input {
+  width: 170px;
+  padding: 8px 12px;
+  font: inherit;
+  color: var(--text);
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.auth-input:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+.auth-user {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.auth-user__email {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.btn--primary {
+  padding: 8px 18px;
+  color: #fff;
+  background: var(--primary);
+}
+
+.btn--primary:hover {
+  background: #3d5be0;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.notice {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  text-align: center;
+  border: 1px solid transparent;
+}
+
+.notice--info {
+  color: #3d5be0;
+  background: var(--primary-soft);
+  border-color: #d6ddfb;
+}
+
+.notice--ok {
+  color: #1a7f37;
+  background: #e8f6ec;
+  border-color: #c7ead2;
+}
+
+.notice--error {
+  color: #b42318;
+  background: #fdecea;
+  border-color: #f5c6c1;
+}
+
+/* Режим просмотра (без авторизации): элементы ввода неактивны */
+
+.team-name__text[readonly],
+.score-select:disabled {
+  background: #f7f8fc;
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.score-select:disabled {
+  opacity: 0.75;
+}
