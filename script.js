@@ -41,8 +41,6 @@
     "Новые голоса"
   ];
 
-  var DEFAULT_JURY = ["Жюри 1", "Жюри 2", "Жюри 3", "Жюри 4", "Жюри 5"];
-
   // Уникальный идентификатор этой вкладки/клиента — нужен для отсечения
   // собственных Realtime-событий (эхо) и обнаружения конфликтов.
   var clientId = createClientId();
@@ -66,17 +64,6 @@
   var connIndicator = document.getElementById("connIndicator");
   var connText = document.getElementById("connText");
   var noticeEl = document.getElementById("notice");
-
-  var quickModal = document.getElementById("quickModal");
-  var quickDialog = document.getElementById("quickDialog");
-  var quickBackdrop = document.getElementById("quickBackdrop");
-  var quickClose = document.getElementById("quickClose");
-  var quickTeam = document.getElementById("quickTeam");
-  var quickContest = document.getElementById("quickContest");
-  var quickProgress = document.getElementById("quickProgress");
-  var quickJury = document.getElementById("quickJury");
-  var quickSequence = document.getElementById("quickSequence");
-  var quickPad = document.getElementById("quickPad");
 
   /* ------------------------------- Supabase -------------------------------- */
 
@@ -133,7 +120,6 @@
     }
     return {
       teams: teams,
-      jury: DEFAULT_JURY.slice(),
       activeContest: CONTESTS[0].id,
       meta: { updatedAt: 0, clientId: null }
     };
@@ -173,22 +159,9 @@
       });
     }
 
-    // Имена членов жюри. Обратная совместимость: если поле отсутствует
-    // (старые сохранённые данные), используются имена по умолчанию.
-    var rawJury = Array.isArray(raw.jury) ? raw.jury : [];
-    var jury = [];
-    for (var k = 0; k < JURY_COUNT; k++) {
-      jury.push(
-        typeof rawJury[k] === "string" && rawJury[k].trim() !== ""
-          ? rawJury[k]
-          : (DEFAULT_JURY[k] || "Жюри " + (k + 1))
-      );
-    }
-
     var meta = (raw.meta && typeof raw.meta === "object") ? raw.meta : {};
     return {
       teams: teams,
-      jury: jury,
       activeContest: CONTESTS[0].id,
       meta: {
         updatedAt: Number(meta.updatedAt) || 0,
@@ -201,7 +174,6 @@
   function buildPayload() {
     return {
       teams: state.teams,
-      jury: state.jury,
       meta: { updatedAt: state.meta.updatedAt, clientId: state.meta.clientId }
     };
   }
@@ -224,19 +196,9 @@
     return sum / count;
   }
 
-  /**
-   * Средний балл команды за конкретный конкурс.
-   * Считается только когда выставлены ВСЕ оценки конкурса;
-   * отсутствующие оценки не считаются нулевыми.
-   */
+  /** Средний балл команды за конкретный конкурс. */
   function contestAverage(team, contestId) {
-    var scores = team.contests[contestId];
-    for (var i = 0; i < scores.length; i++) {
-      if (typeof scores[i] !== "number") {
-        return null;
-      }
-    }
-    return averageOfScores(scores);
+    return averageOfScores(team.contests[contestId]);
   }
 
   /** Итог команды: сумма средних баллов по всем конкурсам (или null). */
@@ -331,15 +293,14 @@
     }
   }
 
-  /** Построить заголовок таблицы оценок (редактируемые имена жюри). */
+  /** Построить заголовок таблицы оценок (столбцы жюри). */
   function renderHeader() {
     var headRow = scoreGrid.querySelector("thead tr");
     var cells = Array.prototype.slice.call(headRow.children);
     cells.forEach(function (cell) {
       if (
         !cell.classList.contains("grid__team-col") &&
-        !cell.classList.contains("grid__avg-col") &&
-        !cell.classList.contains("grid__quick-col")
+        !cell.classList.contains("grid__avg-col")
       ) {
         headRow.removeChild(cell);
       }
@@ -348,37 +309,9 @@
     var avgHeader = headRow.querySelector(".grid__avg-col");
     for (var j = 0; j < JURY_COUNT; j++) {
       var th = document.createElement("th");
-      th.appendChild(createJuryNameInput(j));
+      th.textContent = "Жюри " + (j + 1);
       headRow.insertBefore(th, avgHeader);
     }
-  }
-
-  /** Поле редактирования имени члена жюри (в заголовке таблицы). */
-  function createJuryNameInput(juryIndex) {
-    var input = document.createElement("input");
-    input.type = "text";
-    input.className = "jury-name__text";
-    input.value = state.jury[juryIndex] || "Жюри " + (juryIndex + 1);
-    input.readOnly = !canEdit;
-    input.setAttribute("aria-label", "Имя члена жюри " + (juryIndex + 1));
-    input.addEventListener("input", function () {
-      if (!canEdit) {
-        return;
-      }
-      state.jury[juryIndex] = input.value;
-      markDirty();
-    });
-    input.addEventListener("blur", function () {
-      if (!canEdit) {
-        return;
-      }
-      if (input.value.trim() === "") {
-        input.value = "Жюри " + (juryIndex + 1);
-        state.jury[juryIndex] = input.value;
-        markDirty();
-      }
-    });
-    return input;
   }
 
   /** Построить таблицу ввода оценок для активного конкурса. */
@@ -451,25 +384,6 @@
       }
       avgCell.appendChild(avgValue);
       row.appendChild(avgCell);
-
-      // Быстрый ввод оценок за текущий конкурс (только для редакторов).
-      var quickCell = document.createElement("td");
-      quickCell.className = "grid__quick-cell";
-      if (canEdit) {
-        var quickBtn = document.createElement("button");
-        quickBtn.type = "button";
-        quickBtn.className = "btn btn--quick";
-        quickBtn.textContent = "Ввести оценки";
-        quickBtn.setAttribute(
-          "aria-label",
-          "Быстрый ввод оценок для команды " + team.name
-        );
-        quickBtn.addEventListener("click", function () {
-          openQuick(teamIndex);
-        });
-        quickCell.appendChild(quickBtn);
-      }
-      row.appendChild(quickCell);
 
       scoreBody.appendChild(row);
     });
@@ -612,226 +526,11 @@
 
   /** Полная перерисовка интерфейса. */
   function renderAll() {
-    renderHeader();
     renderTabs();
     renderScoreTable();
     renderStandings();
     resetBtn.disabled = !canEdit;
   }
-
-  /* --------------------------- Быстрый ввод оценок -------------------------- */
-
-  // Состояние модального окна быстрого ввода.
-  // Каждая оценка сохраняется в основное состояние сразу при вводе,
-  // поэтому отдельный локальный черновик не используется.
-  var quick = {
-    active: false,
-    teamIndex: null,
-    contestId: null,
-    index: 0
-  };
-
-  /** Название конкурса по его идентификатору. */
-  function getContestTitle(contestId) {
-    for (var i = 0; i < CONTESTS.length; i++) {
-      if (CONTESTS[i].id === contestId) {
-        return CONTESTS[i].title;
-      }
-    }
-    return "";
-  }
-
-  /** Индекс первого пустого члена жюри (или 0, если всё заполнено). */
-  function firstEmptyIndex(scores) {
-    for (var i = 0; i < scores.length; i++) {
-      if (scores[i] === null || scores[i] === undefined) {
-        return i;
-      }
-    }
-    return 0;
-  }
-
-  /** Открыть модальное окно быстрого ввода для команды. */
-  function openQuick(teamIndex) {
-    if (!canEdit) {
-      return;
-    }
-    var contestId = state.activeContest;
-    quick.active = true;
-    quick.teamIndex = teamIndex;
-    quick.contestId = contestId;
-    // Продолжаем с первого члена жюри, у которого нет оценки.
-    quick.index = firstEmptyIndex(state.teams[teamIndex].contests[contestId]);
-
-    quickModal.hidden = false;
-    document.body.classList.add("is-modal-open");
-    renderQuick();
-    if (quickDialog && typeof quickDialog.focus === "function") {
-      quickDialog.focus();
-    }
-  }
-
-  /** Закрыть модальное окно. Введённые оценки уже сохранены в состоянии. */
-  function closeQuick() {
-    if (!quick.active) {
-      return;
-    }
-    quick.active = false;
-    quickModal.hidden = true;
-    document.body.classList.remove("is-modal-open");
-  }
-
-  /**
-   * Записать оценку члена жюри в основное состояние и сразу сохранить.
-   * @param {number} juryIndex индекс члена жюри
-   * @param {number|null} value оценка или null для очистки
-   */
-  function quickSetScore(juryIndex, value) {
-    state.teams[quick.teamIndex].contests[quick.contestId][juryIndex] = value;
-    markDirty();
-    renderScoreTable();
-    renderStandings();
-  }
-
-  /** Записать оценку текущему члену жюри и перейти к следующему. */
-  function quickEnterScore(score) {
-    if (!quick.active || !canEdit) {
-      return;
-    }
-    if (typeof score !== "number" || score < 1 || score > MAX_SCORE) {
-      return; // игнорируем значения вне допустимого диапазона
-    }
-    // Оценка сразу сохраняется в основном состоянии и синхронизируется.
-    quickSetScore(quick.index, score);
-
-    if (quick.index >= JURY_COUNT - 1) {
-      // Последняя оценка — окно закрывается автоматически.
-      closeQuick();
-      return;
-    }
-    quick.index++;
-    renderQuick();
-  }
-
-  /**
-   * Вернуться к предыдущему члену жюри и очистить его оценку.
-   * Повторные нажатия последовательно отменяют введённые оценки.
-   */
-  function quickBack() {
-    if (!quick.active || !canEdit) {
-      return;
-    }
-    if (quick.index > 0) {
-      quick.index--;
-    }
-    quickSetScore(quick.index, null);
-    renderQuick();
-  }
-
-  /** Перерисовать содержимое модального окна. */
-  function renderQuick() {
-    var team = state.teams[quick.teamIndex];
-    var scores = team.contests[quick.contestId];
-    quickTeam.textContent = team.name;
-    quickContest.textContent = getContestTitle(quick.contestId);
-    quickProgress.textContent = (quick.index + 1) + " из " + JURY_COUNT;
-    quickJury.textContent = state.jury[quick.index] || "Жюри " + (quick.index + 1);
-
-    quickSequence.innerHTML = "";
-    for (var j = 0; j < JURY_COUNT; j++) {
-      var hasValue = typeof scores[j] === "number";
-      var chip = document.createElement("div");
-      chip.className = "qseq" +
-        (j === quick.index ? " is-current" : "") +
-        (hasValue ? "" : " is-empty");
-
-      var name = document.createElement("span");
-      name.className = "qseq__name";
-      name.textContent = state.jury[j] || "Жюри " + (j + 1);
-
-      var value = document.createElement("span");
-      value.className = "qseq__val";
-      value.textContent = hasValue ? String(scores[j]) : "—";
-
-      chip.appendChild(name);
-      chip.appendChild(value);
-      quickSequence.appendChild(chip);
-    }
-  }
-
-  /** Построить цифровую панель (для сенсорных устройств). */
-  function buildQuickPad() {
-    quickPad.innerHTML = "";
-    for (var score = 1; score <= MAX_SCORE; score++) {
-      (function (value) {
-        var btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "qpad__btn";
-        btn.textContent = String(value);
-        btn.setAttribute("aria-label", "Оценка " + value);
-        btn.addEventListener("click", function () {
-          quickEnterScore(value);
-        });
-        quickPad.appendChild(btn);
-      })(score);
-    }
-
-    var backBtn = document.createElement("button");
-    backBtn.type = "button";
-    backBtn.className = "qpad__btn qpad__btn--back";
-    backBtn.textContent = "⌫";
-    backBtn.setAttribute("aria-label", "Назад к предыдущему члену жюри");
-    backBtn.addEventListener("click", function () {
-      quickBack();
-    });
-    quickPad.appendChild(backBtn);
-  }
-
-  // Обработка клавиатуры во время быстрого ввода.
-  document.addEventListener("keydown", function (event) {
-    if (!quick.active) {
-      return;
-    }
-    if (event.ctrlKey || event.metaKey || event.altKey) {
-      return;
-    }
-    // Игнорируем удержание клавиши (автоповтор).
-    if (event.repeat) {
-      return;
-    }
-
-    if (event.key === "Escape") {
-      event.preventDefault();
-      closeQuick();
-      return;
-    }
-    if (event.key === "Backspace") {
-      event.preventDefault();
-      quickBack();
-      return;
-    }
-
-    var digit = null;
-    if (/^[1-9]$/.test(event.key)) {
-      digit = Number(event.key);
-    } else if (/^Numpad[1-9]$/.test(event.code)) {
-      digit = Number(event.code.slice(6));
-    }
-    if (digit !== null) {
-      event.preventDefault();
-      quickEnterScore(digit); // значения > MAX_SCORE игнорируются внутри
-    }
-  });
-
-  // Закрытие по кнопке и по фону (введённые оценки уже сохранены).
-  quickClose.addEventListener("click", function () {
-    closeQuick();
-  });
-  quickBackdrop.addEventListener("click", function () {
-    closeQuick();
-  });
-
-  buildQuickPad();
 
   /* ------------------------- Уведомления и статусы -------------------------- */
 
@@ -1027,10 +726,6 @@
     baseUpdatedAt = meta.updatedAt;
     lastSyncedJson = JSON.stringify(buildPayload());
     renderAll();
-    // Если открыт быстрый ввод, обновить и его содержимое.
-    if (quick.active) {
-      renderQuick();
-    }
     setNotice("Данные обновлены другим пользователем.", "info", true);
   }
 
@@ -1194,9 +889,6 @@
     if (!canEdit) {
       return;
     }
-    if (quick.active) {
-      closeQuick();
-    }
     state = createInitialState();
     state.meta.updatedAt = nextTimestamp(state.meta.updatedAt);
     state.meta.clientId = clientId;
@@ -1225,6 +917,7 @@
 
   /* ------------------------------- Запуск ---------------------------------- */
 
+  renderHeader();
   renderStandingsHeader();
   renderAll();
 
